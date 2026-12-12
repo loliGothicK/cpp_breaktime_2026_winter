@@ -3,6 +3,7 @@
 #include <charconv>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -64,7 +65,7 @@ struct record : Fields... {
     // 全フィールドを（フィールド名, 値）のペアで走査（シリアライズ等に応用可能）
     template <typename Fn>
     constexpr void for_each(Fn&& fn) const {
-        (fn(Fields::name.view(), static_cast<const Fields&>(*this).value), ...);
+        (std::invoke(std::forward<Fn>(fn), Fields::name.view(), static_cast<const Fields&>(*this).value), ...);
     }
 
 private:
@@ -174,7 +175,7 @@ class route {
         if (!(std::get<Is>(parsed).has_value() && ...)) {
             return false;
         }
-        handler(*std::get<Is>(parsed)...);
+        std::invoke(std::forward<Fn>(handler), *std::get<Is>(parsed)...);
         return true;
     }
 
