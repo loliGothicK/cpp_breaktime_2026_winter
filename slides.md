@@ -3,8 +3,8 @@ marp: true
 theme: default
 paginate: true
 size: 16:9
-header: "C++20で作る static_string"
-footer: "C++20 勉強会"
+header: "C++20で作れるようになった static_string"
+footer: "C++ breaktime 2026/Winter"
 style: |
   section {
     font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
@@ -129,12 +129,11 @@ style: |
 <!-- _header: "" -->
 <!-- _footer: "" -->
 
-# C++20で作る `static_string`
+# C++20で作れるようになった `static_string`
 
-## 言語機能だけで「文字列リテラルをテンプレート引数に渡す」技術
+## 言語機能だけで「文字列リテラルをテンプレート引数に渡す」、そうC++20ならね
 
-発表者: （あなたの名前）
-発表時間: 約15〜20分
+発表者: いなむのみたまのかみ
 
 <!--
 スピーカーノート:
@@ -145,39 +144,45 @@ style: |
 
 ---
 
+# 自己紹介
+
+- **名前**: いなむのみたまのかみ
+- **GitHub**: `LoliGothick`
+- **好きな C++**: テンプレートメタプログラミング
+- **作っているもの**: `mitama::unindent`（後半で少し紹介します）
+- **最近のひとこと**: 最近 _**Rust**_ ばっかり使ってます
+
+---
+
 # 今日のアジェンダ
 
 1. **動機**: なぜ文字列リテラルをテンプレート引数に渡したいのか？
 2. **C++17までの壁**: なぜ以前はそのまま書けなかったのか？
 3. **C++20の3つの鍵**: クラス型NTTP・CTAD・`constexpr`
 4. **最小実装とその仕組み**: 構造型（Structural Type）と推論のカラクリ
-5. **実用的な設計**: `string_view` 対応・推論ガイド・ハマりどころ
-6. **応用例**: ユーザー定義リテラル・コンパイル時連結・エコシステム事例
+5. **応用・実作事例**: 型レベル文字列の活用例・自作ライブラリ `unindent` の紹介
 
 <!--
 スピーカーノート:
 本日の流れです。まず何が嬉しいのかを見て、C++17までのつらさを振り返ります。
-そのあと C++20 の最小実装を見て、なぜ動くのかを言語仕様レベルで分解し、最後に実用的な拡張や応用例を紹介します。
+そのあと C++20 の最小実装を見て、なぜ動くのかを言語仕様レベルで分解し、最後に NTTP を活かした応用例や自作ライブラリの事例を紹介します。
 -->
 
 ---
 
 # まず、何がしたいのか？
 
-こんなC++コードを書きたい！
+たとえば、こんなC++コードを書きたい！
 
 ```cpp
 // エンドポイントのパスをテンプレート引数で直接指定したい
 endpoint<"/api/users"> users_endpoint;
 endpoint<"/api/orders"> orders_endpoint;
-
-// ログタグをコンパイル時定数として型レベルで渡したい
-log_with_tag<"AUTH">("login succeeded");
 ```
 
 <div class="box">
-<strong>ポイント</strong>：C++20標準ライブラリに <code>std::static_string</code> は<strong>存在しない</strong>。<br>
-しかし、<strong>C++20の言語機能だけ</strong>でこれを実現する型を数十行で自作できる！
+<strong>ポイント</strong>
+C++20の言語機能だけ</strong>でこれを実現する型を数十行で自作できるようになった
 </div>
 
 <!--
@@ -253,21 +258,23 @@ C++17以前は、変数に一旦逃がすか、1文字ずつ char パックに�
 
 <!-- _class: section-title -->
 
-# C++20 がもたらした「3つの鍵」
+# C++20 がもたらした「3つの機能」
 
 ---
 
-# 3つの言語機能がパズルのように噛み合う
+# 3つの言語機能のデザイナーズコンボ
 
 1. **クラス型の非型テンプレートパラメータ（P0732R2 / P1907R1）**
    - 一定の条件（**構造型**）を満たすクラス型をテンプレートの値引数に渡せるようになった！
 2. **NTTP におけるクラステンプレート引数推論（CTAD）**
    - `template <static_string Route>` と書くだけで、文字列の長さ `N` を自動推論できる！
 3. **`constexpr` の大幅強化**
-   - `constexpr` コンストラクタや `<algorithm>`（`std::copy_n` など）がコンパイル時に動く！
+   - 可変サイズをもつコンテナのconstexpr化が大きい
+   - `<algorithm>`/`<ranges>` がほとんど全部コンパイル時に動く！
 
 <div class="box">
-これら3つを組み合わせることで、<strong>「文字配列を持つ構造体」を直接テンプレート引数に渡せる</strong>ようになった。
+上2つで、<strong>「文字配列を持つ構造体」を直接テンプレート引数に渡せる</strong>ようになった。<br>
+3つ目のダメ押しで、文字列を検査する標準ライブラリのアルゴリズムも普通にコンパイル時に使える。
 </div>
 
 <!--
@@ -281,14 +288,11 @@ C++20 で入った「クラス型NTTP」「NTTPでのCTAD」「constexpr標準�
 # 最小実装はたったこれだけ！
 
 ```cpp
-#include <algorithm>
-#include <cstddef>
-
 template <std::size_t N>
 struct static_string {
     char data[N]{};
-
     constexpr static_string(const char (&str)[N]) {
+        // #3 constexpr の大幅強化
         std::copy_n(str, N, data);
     }
 };
@@ -296,12 +300,13 @@ struct static_string {
 
 ### 呼び出し側
 ```cpp
+// #1 クラス型の非型テンプレートパラメータ
 template <static_string Route>
 struct endpoint {
     static constexpr const char* path() { return Route.data; }
 };
-
-endpoint<"/api/users"> users_endpoint; // ✅ C++20でそのまま動く！
+// #2 NTTP におけるクラステンプレート引数推論（CTAD）
+endpoint<"/api/users"> users_endpoint; // ✅ そう、C++20ならね
 ```
 
 <!--
@@ -313,7 +318,7 @@ endpoint<"/api/users"> users_endpoint; // ✅ C++20でそのまま動く！
 
 ---
 
-# 深掘り①: どんなクラス型でも渡せるわけではない
+# 詳細①: どんなクラス型でも渡せるわけではない
 
 C++20 で NTTP に使えるクラス型は **構造型（Structural Type）** に限られる。
 
@@ -322,20 +327,15 @@ C++20 で NTTP に使えるクラス型は **構造型（Structural Type）** �
 - すべての非静的データメンバ自身も構造型（配列・スカラー型・構造型クラスなど）
 - リテラル型（`constexpr` コンストラクタを持つなど）
 
-<div class="warn">
-<strong>よくあるエラー</strong>：<code>data</code> を <code>private:</code> にすると構造型ではなくなり、NTTP として使えなくなる！
-</div>
-
 <!--
 スピーカーノート:
 最初の重要ポイントが「構造型（Structural Type）」です。
-普段の設計感覚で char data[N] を private に隠蔽したくなりますが、それをやると構造型の条件から外れてコンパイルエラーになります。
-メンバは必ず public にする必要があります。
+基底クラス・非静的データメンバがすべて public かつ非 mutable で、再帰的に構造型であり、リテラル型であることが求められます。
 -->
 
 ---
 
-# 深掘り②: なぜサイズ `N` を書かなくていいのか？
+# 詳細②: なぜサイズ `N` を書かなくていいのか？
 
 ```cpp
 template <static_string Route> // ← クラステンプレート名だけ（プレースホルダ）
@@ -359,7 +359,7 @@ template <static_string Route> と書くと、C++20ではプレースホルダ�
 
 ---
 
-# 深掘り③: 型の同一性はどう判定される？
+# 詳細③: 型の同一性はどう判定される？
 
 ```cpp
 static_assert(std::is_same_v<endpoint<"/api/users">, endpoint<"/api/users">>); // ✅ true
@@ -370,9 +370,6 @@ static_assert(!std::is_same_v<endpoint<"/api/users">, endpoint<"/api/orders">>);
 - クラス型NTTPの同一性は **全データメンバの値が等しいか** で判定される
 - `data[0]` 〜 `data[N-1]` が1文字ずつ一致すれば **同じ型**、1文字でも違えば **別の型**
 
-<div class="box small">
-<strong>豆知識</strong>：当初の提案（P0732R2）では <code>auto operator<=>(const static_string&) const = default;</code> が必須だったが、C++20最終仕様（P1907R1）で構造型ベースに変更され、<strong>比較演算子の定義なし</strong>でNTTPに使えるようになった！
-</div>
 
 <!--
 スピーカーノート:
@@ -385,197 +382,105 @@ const char* のときはアドレス比較が問題でしたが、構造体と�
 
 <!-- _class: section-title -->
 
-# 実用的に育ててみよう
-
----
-
-# `std::string_view` 対応と便利メンバの追加
-
-最小実装に `view()`・`size()`・イテレータ・比較演算子を追加する。
-
-```cpp
-template <std::size_t N>
-struct static_string {
-    char data[N]{};
-
-    constexpr static_string(const char (&str)[N]) {
-        std::copy_n(str, N, data);
-    }
-
-    constexpr std::size_t size() const noexcept { return N - 1; }
-    constexpr const char* c_str() const noexcept { return data; }
-    constexpr std::string_view view() const noexcept { return {data, N - 1}; }
-    constexpr operator std::string_view() const noexcept { return view(); }
-
-    constexpr const char* begin() const noexcept { return data; }
-    constexpr const char* end() const noexcept { return data + N - 1; }
-
-    constexpr bool operator==(const static_string&) const = default;
-};
-```
-
-<!--
-スピーカーノート:
-実際のコードで使うなら、string_view への変換や size()、イテレータがあると非常に便利です。
-ここで注意したいのは、N がヌル終端文字を含んでいるため、size() や view() の長さは N - 1 にしている点です。
--->
-
----
-
-# 設計の分かれ道: `N` は「配列サイズ」か「文字数」か？
-
-<div class="columns">
-<div>
-
-### パターンA: `N` = 配列サイズ（`\0`込み）
-```cpp
-template <std::size_t N>
-struct static_string {
-    char data[N]{};
-    constexpr std::size_t size() const {
-        return N - 1;
-    }
-};
-// "hello" -> static_string<6>
-```
-- 実装が最もシンプル
-- `static_string<6>` が5文字なのが少し直感に反する
-
-</div>
-<div>
-
-### パターンB: `N` = 文字数（推論ガイド）
-```cpp
-template <std::size_t N>
-struct static_string {
-    char data[N + 1]{};
-    constexpr static_string() = default;
-    constexpr static_string(const char (&str)[N + 1]) {
-        std::copy_n(str, N + 1, data);
-    }
-    constexpr std::size_t size() const { return N; }
-};
-template <std::size_t N>
-static_string(const char (&)[N]) -> static_string<N - 1>;
-// "hello" -> static_string<5>
-```
-- `static_string<5>` = 5文字で直感的！
-- 連結時の型が `static_string<N1 + N2>` と綺麗
-
-</div>
-</div>
-
-<!--
-スピーカーノート:
-ライブラリとして綺麗に設計したいときは、推論ガイドを使ってテンプレート引数 N を「終端文字を除いた文字数」にするパターンBが人気です。
-"hello" が static_string<5> になりますし、あとで見る文字列連結の計算も N1 + N2 になってスッキリします。
--->
-
----
-
-# ハマりどころ＆設計チェックリスト
-
-| ポイント | 内容 | 対策 |
-| :--- | :--- | :--- |
-| **アクセス指定子** | `private` メンバがあると構造型にならない | データ配列は `public` にする |
-| **終端 `'\0'` の扱い** | `size()` が1文字多くなりがち | `N - 1` または推論ガイドで `data[N + 1]` |
-| **多言語・文字型対応** | `char8_t` や `wchar_t` も使いたい | `basic_static_string<CharT, N>` に一般化 |
-| **テンプレート膨張** | 文字列ごとに別の型・関数が実体化される | 共通処理は `std::string_view` 引数の非テンプレート関数へ委譲 |
-
-<!--
-スピーカーノート:
-実務で使うときの注意点をまとめました。
-特に最後の「テンプレート膨張」は意識しておくと良いです。文字列ごとに別コードが生成されるので、重い処理は string_view を受け取る通常関数に逃がすとバイナリサイズを抑えられます。
--->
-
----
-
-<!-- _class: section-title -->
-
 # C++20 ならではの応用テクニック
 
 ---
 
-# 応用①: 文字列リテラル演算子テンプレート & コンパイル時連結
+# 応用①: NTTP の価値 ―― 文字列を「型」の世界に持ち込む
 
-C++20 では **ユーザー定義リテラルでもクラス型NTTPが使える**！
+<div class="box">
+単なる「コンパイル時計算」なら <code>constexpr</code> / <code>consteval</code> 関数で十分。<br>
+<strong>NTTP の真価</strong>は、<strong>文字列の値を「型」の世界に持ち込み</strong>、内容に応じた型・コードを生成できること！
+</div>
 
-```cpp
-// 推論ガイド版 static_string<N>（N = 文字数）を前提とする
-template <std::size_t N1, std::size_t N2>
-constexpr auto operator+(const static_string<N1>& lhs,
-                         const static_string<N2>& rhs) {
-    static_string<N1 + N2> result{};
-    std::copy_n(lhs.data, N1, result.data);
-    std::copy_n(rhs.data, N2, result.data + N1);
-    return result;
-}
-
-template <static_string Text>
-constexpr auto operator""_s() {
-    return Text;
-}
-```
-
-```cpp
-constexpr auto full_path = "/api/v1"_s + "/users"_s; // コンパイル時に "/api/v1/users" を生成！
-```
+| 用途 | 書き方のイメージ | 「型」に持ち込むメリット |
+| --- | --- | --- |
+| **CTRE** | `ctre::match<"user_([0-9]+)">(s)` | キャプチャ数に応じた戻り値型と専用の状態機械を生成 |
+| **ルーティング定義** | `router.get<"/users/{id}">(handler)` | パス変数からハンドラ引数の個数・型をコンパイル時照合 |
+| **名前付きレコード** | `record<field<"id", int>, ...>` | フィールド名に応じて `get<"name">()` の戻り値型を決定 |
 
 <!--
 スピーカーノート:
-C++20 のもう一つの嬉しい強化が、ユーザー定義リテラルでのクラス型NTTP対応です。
-"_s" リテラルと constexpr な operator+ を定義すれば、実行時コストゼロでコンパイル時に文字列連結ができます。
+ここが一番伝えたいポイントです。
+単にコンパイル時に文字列の長さを数えたり連結・加工したりするだけなら、constexpr や consteval 関数で十分できます。
+static_string を非型テンプレート引数（NTTP）として使う本当の強みは、「文字列の中身を『型』の世界に持ち込めること」にあります。
+文字列が型の一部になると、その内容に応じて戻り値の型や引数の型そのものを変えられます。
+代表的な例が、正規表現の CTRE、Web ルーティング定義、そして名前付きレコードです。
 -->
 
 ---
 
-# 応用②: 実践コード例（コンパイル時検証付きロガー）
+# 応用②: 「型としての文字列」コードイメージ
 
+<div class="columns">
+<div>
+
+### CTRE & ルーティング
 ```cpp
-#include <iostream>
-#include <string_view>
-
-template <static_string Tag>
-void log_with_tag(std::string_view message) {
-    static_assert(Tag.size() > 0, "Log tag must not be empty");
-    static_assert(Tag.size() <= 8, "Log tag must be 8 chars or fewer");
-
-    std::cout << '[' << Tag.view() << "] " << message << '\n';
+// パターンに応じて戻り値のキャプチャ型と状態機械を生成
+if (auto [all, id] = ctre::match<"user_([0-9]+)">(s)) {
+    handle_id(id.to_view());
 }
 
-int main() {
-    log_with_tag<"AUTH">("session initialized");
-    log_with_tag<"DATABASE">("connection pool ready");
-    // log_with_tag<"">("error");            // ❌ コンパイル時に即エラー！
-    // log_with_tag<"VERY_LONG_TAG">("..."); // ❌ コンパイル時に即エラー！
-}
+// パスの {id} とハンドラ引数の型を照合
+router.get<"/users/{id}">(
+    [](int user_id) { /* ... */ }
+);
 ```
+
+</div>
+<div>
+
+### 名前付きレコード
+```cpp
+// フィールド名を型に埋め込んだゼロコストレコード
+record<
+    field<"id", int>,
+    field<"name", std::string>
+> user;
+
+// 渡した文字列によって戻り値の型そのものが変わる！
+int&         id   = user.get<"id">();
+std::string& name = user.get<"name">();
+```
+
+</div>
 
 <!--
 スピーカーノート:
-実用的な例です。ログタグをテンプレート引数で受け取ることで、空タグや長すぎるタグを「実行前＝コンパイル時」に static_assert で弾くことができます。
+具体的なコードイメージを見てみましょう。
+左上の CTRE では、正規表現パターンのキャプチャ数に応じて戻り値の型そのものが変わり、構造化束縛で安全に取り出せます。左下のルーティングでは、パス文字列からハンドラ引数の個数や型をコンパイル時に照合できます。
+右側の名前付きレコードでは、get<"id">() なら int&、get<"name">() なら std::string& というように、渡した文字列リテラルに応じて戻り値の型そのものが変わります。これは constexpr 関数だけでは絶対にできない、NTTP ならではの表現力です。
 -->
 
 ---
 
-# 応用③: エコシステムでの活用と今後の標準化
+# 応用③: 自作ライブラリ事例 `mitama::unindent`
 
-### すでに使われている有名ライブラリ
-- **CTRE (Compile Time Regular Expressions)**
-  - `ctre::match<"[a-z]+([0-9]+)">(text)`
-  - C++20の `ctll::fixed_string` がまさに今日紹介した仕組みそのもの！
-- **コンパイル時パーサ / 名前付きタプル / 構造化ログ / ルータ**
-  - 文字列を型情報に載せることで、ゼロオーバーヘッドな内部DSLを構築
+複数行生文字列リテラル `R"(...)"` の**インデント除去をコンパイル時に完結**させるライブラリ（`LoliGothick/unindent`）。
 
-### 標準ライブラリに入る予定は？
-- `std::basic_fixed_string`（P3094）など、標準化に向けた提案が進行中
-- C++26 静的リフレクション（P2996）などでもコンパイル時文字列の役割は拡大中
-- **でも、C++20 なら今日から20行で自作してすぐ使える！**
+```cpp
+using namespace mitama::unindent::literals;
+
+constexpr auto python_snippet = R"(
+    def greet():
+      print("Hello")
+      print("World")
+)"_iv;
+
+// コンパイル時に共通インデントが除去された std::string_view になる！
+static_assert(python_snippet == "def greet():\n  print(\"Hello\")\n  print(\"World\")");
+```
+
+<div class="box small">
+<code>_iv</code>（インデント除去）・<code>_i1v</code>（YAML風の段落折り返し）などを C++20 の文字列リテラル演算子テンプレートで実装！
+</div>
 
 <!--
 スピーカーノート:
-CTRE は最も有名な応用例です。正規表現パターンをテンプレート引数で渡して、コンパイル時に状態機械へ変換してしまいます。
-標準ライブラリへの導入も議論されていますが、自作コストがとても低いので、C++20環境なら今すぐ手元で活用できます。
+実際に私がこの仕組みを使って作った C++20 ライブラリ「unindent」を事例として紹介します。
+C++ の生文字列リテラル R"(...)" は便利ですが、ソースコード上のインデントがそのまま文字列に入ってしまいます。
+unindent では "_iv" や "_i1v" を付けるだけで、コンパイル時にインデントを綺麗に剥がしてくれます。
 -->
 
 ---
@@ -586,8 +491,8 @@ CTRE は最も有名な応用例です。正規表現パターンをテンプレ
 - 支えている3つの仕組み：
   1. **クラス型 NTTP**（データメンバは `public` ＝ **構造型**にする）
   2. **CTAD**（`const char (&)[N]` からサイズを自動推論）
-  3. **`constexpr` 強化**（コンパイル時のコピー・連結・検証）
-- `std::string_view` 変換や推論ガイド・`operator""_s` を足すと一気に実用的になる
+  3. **`constexpr` 強化**（コンパイル時のコピー・解析・検証）
+- 単なるコンパイル時計算を超え、**文字列を「型」の世界に持ち込める**のが NTTP の真価
 
 <div class="box">
 <strong>まずは20行書いて、<code>template &lt;static_string Name&gt;</code> を試してみよう！</strong>
