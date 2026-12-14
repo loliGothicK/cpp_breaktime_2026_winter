@@ -83,6 +83,46 @@ style: |
     padding: 0;
     font-size: inherit;
   }
+  pre code .hljs-comment,
+  pre code .hljs-quote {
+    color: #94a3b8;
+  }
+  pre code .hljs-keyword,
+  pre code .hljs-selector-tag,
+  pre code .hljs-type,
+  pre code .hljs-doctag,
+  pre code .hljs-template-tag,
+  pre code .hljs-template-variable {
+    color: #ff7b72;
+  }
+  pre code .hljs-string,
+  pre code .hljs-regexp,
+  pre code .hljs-meta .hljs-string {
+    color: #86efac;
+  }
+  pre code .hljs-title,
+  pre code .hljs-title.class_,
+  pre code .hljs-title.function_,
+  pre code .hljs-section {
+    color: #d2a8ff;
+  }
+  pre code .hljs-built_in,
+  pre code .hljs-symbol,
+  pre code .hljs-bullet {
+    color: #ffa657;
+  }
+  pre code .hljs-number,
+  pre code .hljs-literal,
+  pre code .hljs-variable,
+  pre code .hljs-attr,
+  pre code .hljs-attribute,
+  pre code .hljs-meta {
+    color: #79c0ff;
+  }
+  pre code .hljs-subst,
+  pre code .hljs-params {
+    color: #e2e8f0;
+  }
   .columns {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -151,7 +191,7 @@ style: |
 
 1. **動機**: なぜ文字列リテラルをテンプレート引数に渡したいのか？
 2. **C++17までの壁**: なぜ以前はそのまま書けなかったのか？
-3. **C++20の3つの鍵**: クラス型NTTP・CTAD・`constexpr`
+3. **C++20の3つの鍵**: 構造型 NTTP・CTAD・`constexpr`
 4. **最小実装とその仕組み**: 構造型（Structural Type）と推論のカラクリ
 5. **応用・実作事例**: 型レベル文字列の活用例・自作ライブラリ `unindent` の紹介
 
@@ -233,7 +273,7 @@ char_sequence<'/', 'a', 'p', 'i'> route;
 
 # 3つの言語機能のデザイナーズコンボ
 
-1. **クラス型の非型テンプレートパラメータ（P0732R2 / P1907R1）**
+1. **クラス型の非型テンプレートパラメータ（NTTP）**
    - 一定の条件（**構造型**）を満たすクラス型をテンプレートの値引数に渡せるようになった！
 2. **NTTP におけるクラステンプレート引数推論（CTAD）**
    - `template <static_string Route>` と書くだけで、文字列の長さ `N` を自動推論できる！
@@ -255,21 +295,18 @@ template <std::size_t N>
 struct static_string {
     char data[N]{};
     constexpr static_string(const char (&str)[N]) {
-        // #3 constexpr の大幅強化
-        std::copy_n(str, N, data);
+        std::copy_n(str, N, data); // #3 constexpr の大幅強化
     }
 };
 ```
 
 ### 呼び出し側
 ```cpp
-// #1 クラス型の非型テンプレートパラメータ
-template <static_string Route>
+template <static_string Route> // #1 クラス型の NTTP
 struct endpoint {
     static constexpr const char* path() { return Route.data; }
 };
-// #2 NTTP におけるクラステンプレート引数推論（CTAD）
-endpoint<"/api/users"> users_endpoint; // ✅ そう、C++20ならね
+endpoint<"/api/users"> users_endpoint; // #2 NTTP における CTAD
 ```
 
 ---
@@ -281,7 +318,7 @@ C++20 で NTTP に使えるクラス型は **構造型（Structural Type）** �
 ### 構造型の主な要件
 - すべての基底クラスと非静的データメンバが **`public`** かつ非 `mutable`
 - すべての非静的データメンバ自身も構造型（配列・スカラー型・構造型クラスなど）
-- リテラル型（`constexpr` コンストラクタを持つなど）
+- リテラル型（`constexpr` で扱える型）
 
 ---
 
@@ -317,11 +354,11 @@ static_assert(!std::is_same_v<endpoint<"/api/users">, endpoint<"/api/orders">>);
 
 <!-- _class: section-title -->
 
-# C++20 ならではの応用テクニック
+# 実例
 
 ---
 
-# 応用①: NTTP の価値 ―― 文字列を「型」の世界に持ち込む
+# 応用①: NTTP の価値 ―― 文字列を「型」に埋め込む意味
 
 <div class="box">
 単なる「コンパイル時計算」なら <code>constexpr</code> / <code>consteval</code> 関数で十分。<br>
@@ -330,9 +367,9 @@ static_assert(!std::is_same_v<endpoint<"/api/users">, endpoint<"/api/orders">>);
 
 | 用途 | 書き方のイメージ | 「型」に持ち込むメリット |
 | --- | --- | --- |
-| **CTRE** | `ctre::match<"user_([0-9]+)">(s)` | キャプチャ数に応じた戻り値型と専用の状態機械を生成 |
+| **CTRE** | `ctre::match<"user_([0-9]+)">(s)` | キャプチャに応じた戻り値型を持ったオートマトンを生成 |
 | **ルーティング定義** | `router.get<"/users/{id}">(handler)` | パス変数からハンドラ引数の個数・型をコンパイル時照合 |
-| **名前付きレコード** | `record<field<"id", int>, ...>` | フィールド名に応じて `get<"name">()` の戻り値型を決定 |
+| **名前付きレコード** | `record<field<"id", int>, ...>` | row polymorphism |
 
 ---
 
@@ -386,9 +423,6 @@ constexpr auto python_snippet = R"(
       print("Hello")
       print("World")
 )"_iv;
-
-// コンパイル時に共通インデントが除去された std::string_view になる！
-static_assert(python_snippet == "def greet():\n  print(\"Hello\")\n  print(\"World\")");
 ```
 
 <div class="box small">
@@ -397,17 +431,51 @@ static_assert(python_snippet == "def greet():\n  print(\"Hello\")\n  print(\"Wor
 
 ---
 
+# 応用③の仕組み: UDL に文字列を NTTP で渡す
+
+<div class="columns">
+<div>
+
+### C++17 までの UDL
+```cpp
+constexpr auto operator""_iv(
+    const char* s, std::size_t n);
+```
+- 関数引数なのでテンプレート引数に使えない
+- `template <class C, C...>` は非標準（GNU拡張）
+
+</div>
+<div>
+
+### C++20 の UDL（NTTP）
+```cpp
+template <static_string Str>
+constexpr auto operator""_iv() {
+    return unindent<Str>();
+}
+```
+- `R"(...)"_iv` の文字列がそのまま static_string のコンストラクタに入る
+
+</div>
+</div>
+
+<div class="box small">
+<strong>UDL から文字列リテラルを NTTP として渡せる</strong>ようになった！
+</div>
+
+---
+
 # まとめ
 
-- **`static_string` は言語機能ではない**が、C++20の言語機能で簡単に自作できる
+- **`static_string` は標準ライブラリ機能ではない**が、C++20の言語機能で簡単に自作できる
 - 支えている3つの仕組み：
   1. **クラス型 NTTP**（データメンバは `public` ＝ **構造型**にする）
   2. **CTAD**（`const char (&)[N]` からサイズを自動推論）
   3. **`constexpr` 強化**（コンパイル時のコピー・解析・検証）
-- 単なるコンパイル時計算を超え、**文字列を「型」の世界に持ち込める**のが NTTP の真価
+- 単なるコンパイル時計算ではなく、**文字列を「型」の世界に持ち込める**のが NTTP の真価
 
 <div class="box">
-<strong>まずは20行書いて、<code>template &lt;static_string Name&gt;</code> を試してみよう！</strong>
+<strong>まずは10行書いて、<code>template &lt;static_string Str&gt;</code> できもちよくなろう！</strong>
 </div>
 
 ---
@@ -415,5 +483,5 @@ static_assert(python_snippet == "def greet():\n  print(\"Hello\")\n  print(\"Wor
 # 心の叫び
 
 <div class="box">
-<strong>C++26のリフレクションでやりたい放題したい！！</strong>
+<strong>C++26のリフレクションでやりたい放題したいから安定化して！！</strong>
 </div>
